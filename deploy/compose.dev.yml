@@ -1,0 +1,89 @@
+# Local development (plain Docker Compose, not Swarm).
+#   python deploy/dev_secrets.py     -> writes secrets/*.txt from .env
+#   docker compose -f deploy/compose.dev.yml up --build
+#
+# `migrate` runs first and exits; bot/web/worker (role "all") start once it succeeded.
+name: klara-dev
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: klara
+      POSTGRES_DB: klara
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+      POSTGRES_INITDB_ARGS: "--auth-local=scram-sha-256 --auth-host=scram-sha-256"
+    volumes:
+      - pgdata:/var/lib/postgresql          # Postgres 18+ image: mount here, not .../data
+    ports:
+      # Compose (unlike swarm) can bind to loopback. 15432 by default so a PostgreSQL
+      # installed on the host keeps 5432/5433; override with PGPORT_HOST.
+      - "127.0.0.1:${PGPORT_HOST:-15432}:5432"
+    secrets: [pg_password]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U klara -d klara"]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    build:
+      context: ..
+      target: app
+    entrypoint: ["python", "-m", "alembic", "upgrade", "heads"]
+    environment:
+      PY_ENV: development
+      PGHOST: postgres
+      PGUSER: klara
+      PGDATABASE: klara
+      PGPASSWORD_FILE: /run/secrets/pg_password
+    secrets: [pg_password]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  klara:
+    build:
+      context: ..
+      target: app
+    command: ["--role", "all"]
+    # The repo's .env supplies KLARA_DEV_GUILD_ID and anything else you add; the keys
+    # below win over it, and secrets always come from *_FILE.
+    env_file:
+      - ../.env
+    environment:
+      PY_ENV: development
+      LOG_FORMAT: console
+      PGHOST: postgres
+      PGUSER: klara
+      PGDATABASE: klara
+      PGPASSWORD_FILE: /run/secrets/pg_password
+      DISCORD_TOKEN_FILE: /run/secrets/discord_token
+      HTTP_ADDR: 0.0.0.0:8080
+      HEALTH_ADDR: 0.0.0.0:8081
+      OUTBOX_DIR: /var/lib/klara/outbox
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - outbox:/var/lib/klara/outbox
+    secrets: [pg_password, discord_token]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "klara.healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  pgdata:
+  outbox:
+
+secrets:
+  pg_password:
+    file: ../secrets/pg_password.txt
+  discord_token:
+    file: ../secrets/discord_token.txt

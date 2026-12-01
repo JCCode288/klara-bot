@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+__pycache__
+**/__pycache__
+.env*
+secrets/
+*.dump
+plan/
+docs/
+deploy/backup
+.pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov/
+.coverage

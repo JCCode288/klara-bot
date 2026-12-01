@@ -1,0 +1,8 @@
+# The image, the stack and the dev scripts all run on Linux: a CRLF checkout on Windows
+# would break their shebangs and heredocs.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.pdf binary
+*.dump binary

@@ -1,8 +1,21 @@
-# Environtment
+# Environment
 .env*
+
+# Dev secrets materialised from .env (deploy/dev_secrets.py)
+secrets/
+*.dump
 
 # Caches
 /**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov/
 
-# Venv
+# Venv and native dev run
 .venv
+.dev-outbox/
+
+# Base plan
+plan

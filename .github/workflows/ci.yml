@@ -1,0 +1,46 @@
+# Lint, architecture fitness functions, unit and integration tests (16.4, 16.5).
+name: ci
+
+on:
+  push:
+    branches: [master, development]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: klara
+          POSTGRES_PASSWORD: klara
+          POSTGRES_DB: klara
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U klara -d klara"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements/dev.txt
+      - name: ruff
+        run: |
+          ruff check klara tests
+          ruff format --check klara tests
+      - name: mypy
+        run: mypy klara
+      - name: import-linter (F1, F2)
+        run: lint-imports
+      - name: unit and architecture tests
+        run: pytest -m "not integration" --cov --cov-report=term-missing
+      - name: integration tests
+        env:
+          KLARA_TEST_DSN: host=127.0.0.1 port=5432 user=klara password=klara dbname=klara
+        run: pytest -m integration

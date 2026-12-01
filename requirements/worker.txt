@@ -1,0 +1,7 @@
+# Extra dependencies for the worker image (genre detection, scheduled jobs).
+# Used from phase 5 onward; the image target exists now so the bot image stays small.
+-r base.txt
+
+essentia-tensorflow==2.1b6.dev1389   # newest build with Linux wheels; cp313 wheel verified 14 Nov 2026
+pyacoustid==1.3.1                    # Chromaprint fingerprint -> AcoustID lookup (fpcalc from libchromaprint-tools)
+musicbrainzngs==0.7.1                # MusicBrainz genres (respect ~1 request/second)

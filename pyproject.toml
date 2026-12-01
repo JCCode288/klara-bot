@@ -1,0 +1,182 @@
+[project]
+name = "klara"
+version = "1.0.0.dev0"
+description = "Klara - Discord music bot (modular monolith)"
+requires-python = ">=3.13"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["klara*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RET", "ASYNC", "S", "BLE", "SLF"]
+ignore = [
+    "A003",    # a dataclass field may shadow a builtin
+    "S101",    # asserts are allowed where they document an invariant
+    "SIM108",  # an explicit if/else is often clearer than a ternary
+    "E501",    # `ruff format` owns line width; it does not split strings or comments
+    "N818",    # domain errors are named after the rule they state (CLAUDE.md 6), not "...Error"
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "SLF", "BLE", "S311", "ASYNC109"]
+"klara/modules/*/infrastructure/pg_repository.py" = ["S608"]  # constant column lists, no input
+"klara/modules/*/infrastructure/migrations/**" = ["S608"]
+"klara/healthcheck.py" = ["S104"]  # the container binds every interface on purpose
+"klara/platform/config.py" = ["S104"]
+"klara/modules/playback/domain/queue_policy.py" = ["S311"]  # shuffling is not cryptography
+"klara/adapters/discord/commands/*.py" = ["A002"]  # `next` is the user-facing option name
+"klara/main.py" = ["C901"]
+
+[tool.mypy]
+python_version = "3.13"
+warn_unused_configs = true
+ignore_missing_imports = true
+
+# mypy --strict is the gate for business logic (CLAUDE.md 6).
+[[tool.mypy.overrides]]
+module = ["klara.modules.*.domain.*", "klara.modules.*.application.*", "klara.platform.*"]
+disallow_untyped_defs = true
+disallow_any_generics = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+warn_return_any = true
+strict_equality = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
+markers = [
+    "integration: needs a real PostgreSQL (KLARA_TEST_DSN)",
+]
+
+[tool.coverage.run]
+source = ["klara/modules"]
+omit = ["*/migrations/*", "*/tests/*"]
+
+[tool.coverage.report]
+# Coverage gate for domain + application (16.4).
+include = ["klara/modules/*/domain/*", "klara/modules/*/application/*"]
+fail_under = 85
+show_missing = true
+
+# ---------------------------------------------------------------- fitness functions F1/F2
+# `allow_indirect_imports` keeps these about *direct* dependencies: importing a facade
+# that happens to use its own domain internally is not a boundary violation.
+[tool.importlinter]
+root_packages = ["klara"]
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "F2 - layers inside every module"
+type = "layers"
+layers = ["infrastructure", "application", "domain"]
+containers = [
+    "klara.modules.activity",
+    "klara.modules.catalog",
+    "klara.modules.guilds",
+    "klara.modules.playback",
+]
+
+[[tool.importlinter.contracts]]
+name = "F1 - activity sees no other module"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["klara.modules.activity"]
+forbidden_modules = [
+    "klara.modules.catalog",
+    "klara.modules.guilds",
+    "klara.modules.playback",
+]
+
+[[tool.importlinter.contracts]]
+name = "F1 - catalog sees no other module's internals"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["klara.modules.catalog"]
+forbidden_modules = [
+    "klara.modules.guilds",
+    "klara.modules.playback",
+    "klara.modules.activity.domain",
+    "klara.modules.activity.application",
+    "klara.modules.activity.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "F1 - guilds sees no other module's internals"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["klara.modules.guilds"]
+forbidden_modules = [
+    "klara.modules.catalog",
+    "klara.modules.playback",
+    "klara.modules.activity.domain",
+    "klara.modules.activity.application",
+    "klara.modules.activity.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "F1 - playback reaches catalog and guilds through their facades only"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["klara.modules.playback"]
+forbidden_modules = [
+    "klara.modules.catalog.domain",
+    "klara.modules.catalog.application",
+    "klara.modules.catalog.infrastructure",
+    "klara.modules.guilds.domain",
+    "klara.modules.guilds.application",
+    "klara.modules.guilds.infrastructure",
+    "klara.modules.activity.domain",
+    "klara.modules.activity.application",
+    "klara.modules.activity.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "F1 - adapters see facades only"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["klara.adapters"]
+forbidden_modules = [
+    "klara.modules.activity.domain",
+    "klara.modules.activity.application",
+    "klara.modules.activity.infrastructure",
+    "klara.modules.catalog.domain",
+    "klara.modules.catalog.application",
+    "klara.modules.catalog.infrastructure",
+    "klara.modules.guilds.domain",
+    "klara.modules.guilds.application",
+    "klara.modules.guilds.infrastructure",
+    "klara.modules.playback.domain",
+    "klara.modules.playback.application",
+    "klara.modules.playback.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "domain depends on nothing but platform primitives"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "klara.modules.activity.domain",
+    "klara.modules.catalog.domain",
+    "klara.modules.guilds.domain",
+    "klara.modules.playback.domain",
+]
+forbidden_modules = ["klara.adapters", "klara.providers", "klara.main"]
+
+[[tool.importlinter.contracts]]
+name = "providers stay an anti-corruption layer"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["klara.providers"]
+forbidden_modules = ["klara.modules", "klara.adapters", "klara.main"]

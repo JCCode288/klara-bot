@@ -1,0 +1,256 @@
+# Klara — production stack for Docker Swarm (single node today, multi-node ready).
+#
+#   Deploy:   IMAGE_TAG=<git-sha> make deploy        (see Makefile / deploy/README.md)
+#   Needs:    swarm initialised, node labelled klara.db=true, secrets created, migrations run.
+#
+# Topology (tested 14 Nov 2026 on a single-node swarm, see README "What was verified"):
+#   bot         host network (Discord voice needs it) -> Postgres via shared unix socket volume
+#   web/worker  overlay networks                      -> Postgres via service name "postgres"
+#   cloudflared overlay "edge"                        -> web:8080
+#   postgres    overlay "db" (internal, no egress)    -> NO port published on the host
+#
+# Swarm cannot bind a published port to 127.0.0.1 (it would be open on every interface),
+# which is why the host-networked bot talks to Postgres through a socket instead of a port.
+version: "3.8"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app-env: &app-env
+  PY_ENV: production
+  LOG_FORMAT: json
+  PGUSER: klara
+  PGDATABASE: klara
+  PGPASSWORD_FILE: /run/secrets/pg_password
+
+services:
+  # ---------------------------------------------------------------- database
+  postgres:
+    image: postgres:18            # pin by digest in production (postgres:18@sha256:...)
+    environment:
+      POSTGRES_USER: klara
+      POSTGRES_DB: klara
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+      # password required on the unix socket too, not only over TCP
+      POSTGRES_INITDB_ARGS: "--auth-local=scram-sha-256 --auth-host=scram-sha-256"
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - max_connections=100
+      - -c
+      - wal_level=replica          # ready for a streaming replica / WAL archiving later
+      - -c
+      - idle_in_transaction_session_timeout=30000   # long transactions stall event readers
+    volumes:
+      - pgdata:/var/lib/postgresql          # Postgres 18+ image: mount here, not .../data
+      - pgsocket:/var/run/postgresql        # shared with bot + backup
+    secrets: [pg_password]
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h /var/run/postgresql -U klara -d klara"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 60s
+    logging: *logging
+    deploy:
+      replicas: 1
+      endpoint_mode: dnsrr        # no virtual IP: avoids IPVS dropping idle pooled connections
+      placement:
+        constraints: [node.labels.klara.db == true]
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  # ---------------------------------------------------------------- bot (voice)
+  bot:
+    image: ${IMAGE:-ghcr.io/jccode288/klara}:${IMAGE_TAG:?set IMAGE_TAG}
+    command: ["--role", "bot"]
+    environment:
+      <<: *app-env
+      PGHOST: /var/run/postgresql            # unix socket from the shared volume
+      DISCORD_TOKEN_FILE: /run/secrets/discord_token
+      HEALTH_ADDR: 127.0.0.1:8081            # host network: bind to loopback only
+      SHARD_COUNT: "1"                       # raise (and replicas) once Discord requires sharding
+      TASK_SLOT: "{{.Task.Slot}}"            # 1-based; shard id = TASK_SLOT - 1
+      OUTBOX_DIR: /var/lib/klara/outbox
+    volumes:
+      - pgsocket:/var/run/postgresql
+      - outbox:/var/lib/klara/outbox         # events buffered here if Postgres is down
+    secrets: [discord_token, pg_password]
+    networks: [hostnet]
+    healthcheck:
+      test: ["CMD", "python", "-m", "klara.healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    stop_grace_period: 30s
+    logging: *logging
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.klara.db == true]   # same node as Postgres (socket volume)
+      update_config:
+        order: stop-first          # never two bots on one shard (verified: no overlap)
+        failure_action: rollback
+        monitor: 30s
+      rollback_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
+      resources:
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+
+  # ---------------------------------------------------------------- dashboard
+  web:
+    image: ${IMAGE:-ghcr.io/jccode288/klara}:${IMAGE_TAG:?set IMAGE_TAG}
+    command: ["--role", "web"]
+    environment:
+      <<: *app-env
+      PGHOST: postgres
+      HTTP_ADDR: 0.0.0.0:8080
+      HEALTH_ADDR: 0.0.0.0:8081
+      PUBLIC_URL: ${PUBLIC_URL:-https://klara.example.com}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET_FILE: /run/secrets/discord_oauth_secret
+      SESSION_SECRET_FILE: /run/secrets/session_secret
+    secrets: [pg_password, discord_oauth_secret, session_secret]
+    networks: [db, edge]
+    healthcheck:
+      test: ["CMD", "python", "-m", "klara.healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *logging
+    deploy:
+      replicas: 1                  # stateless: scale freely
+      update_config:
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  # ---------------------------------------------------------------- background jobs
+  worker:
+    image: ${IMAGE:-ghcr.io/jccode288/klara}:${IMAGE_TAG:?set IMAGE_TAG}-worker
+    command: ["--role", "worker"]
+    environment:
+      <<: *app-env
+      PGHOST: postgres
+      HEALTH_ADDR: 0.0.0.0:8081
+      LASTFM_API_KEY_FILE: /run/secrets/lastfm_api_key
+      ACOUSTID_API_KEY_FILE: /run/secrets/acoustid_api_key
+      MODELS_DIR: /var/lib/klara/models
+    volumes:
+      - models:/var/lib/klara/models         # Essentia model files, downloaded once
+    secrets: [pg_password, lastfm_api_key, acoustid_api_key]
+    networks: [db, edge]
+    healthcheck:
+      test: ["CMD", "python", "-m", "klara.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging: *logging
+    deploy:
+      replicas: 1                  # scale freely: events are partitioned by guild, work is leased
+      update_config:
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 10s
+      resources:
+        limits:
+          cpus: "2"                # genre model / similarity jobs can't starve the bot
+          memory: 3G
+
+  # ---------------------------------------------------------------- nightly backup
+  backup:
+    image: postgres:18
+    entrypoint: ["/bin/bash", "/scripts/backup.sh"]
+    environment:
+      PGHOST: /var/run/postgresql
+      PGUSER: klara
+      PGDATABASE: klara
+      PGPASSWORD_FILE: /run/secrets/pg_password
+      BACKUP_HOUR_UTC: "19"        # 02:00 Asia/Jakarta
+      BACKUP_KEEP_DAYS: "14"
+    configs:
+      - source: backup_sh
+        target: /scripts/backup.sh
+        mode: 0555
+    volumes:
+      - pgsocket:/var/run/postgresql
+      - backups:/backups
+    secrets: [pg_password]
+    networks: [db]
+    logging: *logging
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.klara.db == true]
+      restart_policy:
+        condition: any
+        delay: 30s
+
+  # ---------------------------------------------------------------- Cloudflare Tunnel
+  cloudflared:
+    image: cloudflare/cloudflared:${CLOUDFLARED_TAG:-latest}   # pin a version in production
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
+    secrets: [tunnel_token]
+    networks: [edge]
+    logging: *logging
+    deploy:
+      replicas: 1                  # route the dashboard hostname to http://web:8080 in Zero Trust
+      restart_policy:
+        condition: any
+        delay: 5s
+
+networks:
+  db:
+    driver: overlay
+    internal: true                 # Postgres has no route to the internet
+  edge:
+    driver: overlay                # web/worker egress (Discord API, MusicBrainz, Last.fm) + tunnel
+  hostnet:
+    external: true
+    name: host                     # verified: docker stack deploy accepts this
+
+volumes:
+  pgdata:
+  pgsocket:
+  backups:
+  outbox:
+  models:
+
+secrets:
+  discord_token:        {external: true}
+  pg_password:          {external: true}
+  tunnel_token:         {external: true}
+  discord_oauth_secret: {external: true}
+  session_secret:       {external: true}
+  lastfm_api_key:       {external: true}
+  acoustid_api_key:     {external: true}
+
+configs:
+  backup_sh:
+    # Swarm configs are immutable: bump the suffix when backup.sh changes.
+    name: klara_backup_sh_v1
+    file: ./backup/backup.sh

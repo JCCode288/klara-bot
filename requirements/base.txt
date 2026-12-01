@@ -1,0 +1,16 @@
+# Top-level dependencies for the app image (roles bot / web / all).
+# Versions are the latest releases as of 14 Nov 2026 (plan/klara-deploy). Lock transitive
+# deps with `pip-compile requirements/base.txt -o requirements/base.lock` before production.
+
+discord.py[voice]==2.7.1      # includes the DAVE voice encryption dependency
+# discord.py 2.7.1 drives davey's 0.1.x API; with 0.2.0 the MLS session never reports
+# ready, so frames leave unencrypted and an E2EE channel drops them without an error
+# (ADR 017). `discord.py[voice]` sets no upper bound, so this pin has to be ours.
+davey==0.1.7
+yt-dlp==2026.10.26
+yt-dlp-ejs==0.8.0             # YouTube challenge solver scripts; runs on Deno (in the image)
+psycopg[binary,pool]==3.3.9   # PostgreSQL driver + connection pool
+aiohttp==3.14.5               # health, metrics and (from P4) the dashboard
+alembic==1.20.1               # schema migrations
+sqlalchemy==2.1.8             # used by alembic; app queries stay plain SQL
+structlog==26.1.0             # JSON logs to stdout

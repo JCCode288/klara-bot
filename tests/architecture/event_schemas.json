@@ -1,0 +1,87 @@
+{
+  "command.used.v1": {
+    "command": "str",
+    "latency_ms": "int",
+    "outcome": "str"
+  },
+  "guild.joined.v1": {
+    "name": "str"
+  },
+  "guild.left.v1": {
+    "name": "str"
+  },
+  "play.ended.listener.v1": {
+    "exposure_ms": "int",
+    "user_id": "int"
+  },
+  "play.ended.v1": {
+    "end_reason": "str",
+    "listeners": "tuple[Listener, ...]",
+    "loop_index": "int",
+    "play_id": "str",
+    "played_ms": "int",
+    "recording_id": "str",
+    "session_id": "str",
+    "skipped_by": "int | None",
+    "track_id": "str"
+  },
+  "play.started.v1": {
+    "loop_index": "int",
+    "play_id": "str",
+    "recording_id": "str",
+    "requested_by": "int | None",
+    "session_id": "str",
+    "source": "str",
+    "track_id": "str"
+  },
+  "queue.changed.v1": {
+    "item_ids": "tuple[str, ...]",
+    "op": "str",
+    "size": "int"
+  },
+  "reaction.changed.v1": {
+    "play_id": "str",
+    "recording_id": "str",
+    "value": "int"
+  },
+  "recording.merged.v1": {
+    "from_recording_id": "str",
+    "into_recording_id": "str"
+  },
+  "session.ended.v1": {
+    "channel_id": "int",
+    "end_reason": "str",
+    "session_id": "str"
+  },
+  "session.started.v1": {
+    "channel_id": "int",
+    "session_id": "str"
+  },
+  "settings.changed.v1": {
+    "actor_id": "int | None",
+    "changed": "tuple[str, ...]",
+    "version": "int"
+  },
+  "song.requested.v1": {
+    "origin_track_id": "str | None",
+    "playlist_id": "str | None",
+    "recording_id": "str",
+    "source": "str",
+    "track_id": "str"
+  },
+  "track.availability_changed.v1": {
+    "availability": "str",
+    "reason": "str",
+    "track_id": "str"
+  },
+  "track.discovered.v1": {
+    "artist": "str",
+    "duration_ms": "int | None",
+    "external_id": "str",
+    "isrc": "str | None",
+    "provider": "str",
+    "recording_id": "str",
+    "title": "str",
+    "track_id": "str"
+  }
+}
